@@ -213,14 +213,15 @@ class KanaLogic(private val host: Host, private val clock: () -> Long = System::
     /** ゛゜小: か→が, は→ば→ぱ, つ→っ→づ, や→ゃ … on the last kana being typed. */
     private fun onModify() {
         val e = editor ?: return
+        if (!isComposing) return
         if (isConverting) {
             selected = -1
             candidates = emptyList()
         }
+        // Even with nothing to modify, show the result: settle() may have turned "kan" into かん.
         settle()
-        if (reading.isEmpty()) return
-        val m = Kana.modify(reading[reading.length - 1]) ?: return
-        reading.setCharAt(reading.length - 1, m)
+        val m = reading.lastOrNull()?.let { Kana.modify(it) }
+        if (m != null) reading.setCharAt(reading.length - 1, m)
         showComposing(e)
         afterChange()
     }

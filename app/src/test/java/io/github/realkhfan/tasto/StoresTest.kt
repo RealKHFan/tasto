@@ -51,6 +51,25 @@ class StoresTest {
         assertEquals(mapOf("leute" to 1), again.cache("de_en").nexts("moinsen"))
     }
 
+    @Test fun typingWhileLoadingKeepsTheSavedCount() {
+        val s = loadedStore()
+        repeat(41) { s.learn("de_en", "danke", "danke", "^", 1, true) }
+        s.flushForTest()
+        LearnedStore.resetForTest()
+        // The keyboard process restarts and the user types before the saved words are read.
+        val fresh = LearnedStore.get(ctx)
+        fresh.learn("de_en", "danke", "danke", "^", 1, true)
+        fresh.flushForTest() // the load and that write are done; the merge waits for the main thread
+        assertTrue(!fresh.loaded)
+        val loaded = loadedStore()
+        assertEquals(42, loaded.cache("de_en").get("danke")?.count)
+        loaded.flushForTest()
+        LearnedStore.resetForTest()
+        val again = loadedStore()
+        assertEquals(42, again.cache("de_en").get("danke")?.count) // was 1: the disk row had only the new use
+        assertEquals(mapOf("danke" to 42), again.cache("de_en").nexts("^"))
+    }
+
     @Test fun deletingRemovesWordAndItsPhrases() {
         val s = loadedStore()
         s.learn("de_en", "Moinsen", "moinsen", null, 1, false)

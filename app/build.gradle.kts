@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.realkhfan.tasto"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.4.1"
+        versionCode = 12
+        versionName = "0.4.2"
     }
 
     // Release key: TASTO_KEYSTORE, TASTO_KEYSTORE_PASSWORD, TASTO_KEY_ALIAS, TASTO_KEY_PASSWORD

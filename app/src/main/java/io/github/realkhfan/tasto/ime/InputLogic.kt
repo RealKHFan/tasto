@@ -106,7 +106,8 @@ class InputLogic(private val host: Host, private val clock: () -> Long = System:
         val autoSpaceAfterPunctuation: Boolean
     }
 
-    private data class Correction(val original: String, val corrected: String, val separator: String)
+    /** Autocorrect replaced [original] with [corrected]; backspace right after brings it back. */
+    private data class Correction(val original: String, val corrected: String)
 
     var editor: EditorBridge? = null
         private set
@@ -181,6 +182,8 @@ class InputLogic(private val host: Host, private val clock: () -> Long = System:
                 e.commit(text)
             }
             else -> e.batch {
+                // "https:" + "/" is an address, not a new clause: take the automatic space back.
+                if (wasAutoSpaced && text == "/") e.deleteBefore(1)
                 if (composing.isNotEmpty()) finishWord(e, autocorrect = false, separator = "")
                 e.commit(text)
                 spaceAfterWord = null
@@ -200,19 +203,17 @@ class InputLogic(private val host: Host, private val clock: () -> Long = System:
                     e.deleteBefore(1)
                     e.commit(p)
                     autoSpaceAfter(e, p, followsWord = true)
-                    lastCorrection = null
                 }
                 composing.isNotEmpty() -> {
                     finishWord(e, autocorrect = true, separator = p)
                     e.commit(p)
-                    if (autoSpaceAfter(e, p, followsWord = true)) lastCorrection = null
+                    autoSpaceAfter(e, p, followsWord = true)
                 }
                 spaceAfterWordValid(e) -> {
                     // "word ." -> "word. "
                     e.deleteBefore(1)
                     e.commit("$p ")
                     autoSpaced = true
-                    lastCorrection = null
                 }
                 else -> {
                     val before = e.textBefore(1)
@@ -263,7 +264,6 @@ class InputLogic(private val host: Host, private val clock: () -> Long = System:
                 e.deleteBefore(1)
                 e.commit(". ")
                 spaceAfterWord = null
-                lastCorrection = null
             } else {
                 e.commit(" ")
                 spaceAfterWord = null
@@ -316,21 +316,31 @@ class InputLogic(private val host: Host, private val clock: () -> Long = System:
             return
         }
         val c = lastCorrection
-        if (c != null) {
-            val tail = c.corrected + c.separator
-            if (e.textBefore(tail.length).toString() == tail) {
+        val tail = c?.let { correctionTail(e, it) }
+        if (c != null && tail != null) {
+            rejected = c.original
+            lastCorrection = null
+            spaceAfterWord = null
+            if (tail == " ") {
+                // "the " -> "teh", still being typed, so it can be fixed or finished as typed.
                 e.batch {
-                    e.deleteBefore(tail.length)
+                    e.deleteBefore(c.corrected.length + 1)
                     composing.append(c.original)
                     e.setComposing(composing)
                 }
                 composingAutoCap = false
-                rejected = c.original
-                lastCorrection = null
-                spaceAfterWord = null
                 refreshBar()
-                return
+            } else {
+                // "the. " -> "teh.": the punctuation stays, only the automatic space goes.
+                e.batch {
+                    e.deleteBefore(c.corrected.length + tail.length)
+                    val prev = prevWord(e) ?: if (atSentenceStart(e)) START else null
+                    e.commit(c.original + tail.trimEnd(' '))
+                    learnCommitted(c.original, prev, 2)
+                }
+                afterDelete()
             }
+            return
         }
         lastCorrection = null
         spaceAfterWord = null
@@ -483,13 +493,16 @@ class InputLogic(private val host: Host, private val clock: () -> Long = System:
         val learnPrev = prev ?: if (atSentenceStart(e)) START else null
         var final = typed
         val wasRejected = typed == rejected
-        if (autocorrect && !wasRejected && host.autocorrectEnabled && policy.autocorrect) {
+        // Glued to a dot, @, slash or colon it is part of an address or a path ("www.tasto.de", "a@posteo.de").
+        val withCharBefore = e.textBefore(typed.length + 1)
+        val glued = withCharBefore.length > typed.length && withCharBefore[0] in ADDRESS_GLUE
+        if (autocorrect && !wasRejected && !glued && host.autocorrectEnabled && policy.autocorrect) {
             host.engine()?.suggest(typed, prev)?.autoCorrect?.let { final = it }
         }
         if (final != typed) e.setComposing(final)
         e.finishComposing()
         composing.setLength(0)
-        lastCorrection = if (final != typed && separator.isNotEmpty()) Correction(typed, final, separator) else null
+        lastCorrection = if (final != typed && separator.isNotEmpty()) Correction(typed, final) else null
         rejected = null
         learnCommitted(final, learnPrev, if (wasRejected) 2 else 1)
         return final
@@ -499,6 +512,17 @@ class InputLogic(private val host: Host, private val clock: () -> Long = System:
         host.engine()?.onWordCommitted(word)
         if (policy.learning) host.learn(word, prev, boost, composingAutoCap)
         composingAutoCap = false
+    }
+
+    /**
+     * What follows the last autocorrected word, if only spaces and punctuation typed since
+     * (" ", ".", ". ", "?! ", ")"), else null: then backspace is just backspace.
+     */
+    private fun correctionTail(e: EditorBridge, c: Correction): String? {
+        val before = e.textBefore(c.corrected.length + MAX_TAIL).toString()
+        val tail = before.takeLastWhile { it == ' ' || it.toString() in SENTENCE_PUNCT || it.toString() in CLOSERS }
+        if (tail.isEmpty() || !before.dropLast(tail.length).endsWith(c.corrected)) return null
+        return tail
     }
 
     private fun spaceAfterWordValid(e: EditorBridge): Boolean {
@@ -592,9 +616,13 @@ class InputLogic(private val host: Host, private val clock: () -> Long = System:
         /** Learned "previous word" for words that start a sentence. */
         const val START = io.github.realkhfan.tasto.engine.SuggestionEngine.START
         val SENTENCE_PUNCT = setOf(".", ",", "!", "?", ";", ":")
+        /** Longest run of punctuation and spaces after a correction that backspace still undoes. */
+        private const val MAX_TAIL = 6
         private val CLOSERS = setOf(")", "]", "}", "\"", "»", "“", "”")
-        private val PREV_WORD = Regex("""(\p{L}[\p{L}'’\-]*) +$""")
-        private val TRAILING_WORD = Regex("""\p{L}[\p{L}'’\-]*$""")
+        private val ADDRESS_GLUE = setOf('.', '@', '/', ':', '_')
+        // \z, not $: $ also matches before a final line break ("Hallo\n" would end in "Hallo").
+        private val PREV_WORD = Regex("""(\p{L}[\p{L}'’\-]*) +\z""")
+        private val TRAILING_WORD = Regex("""\p{L}[\p{L}'’\-]*\z""")
 
         fun lastGraphemeLength(s: CharSequence): Int {
             if (s.isEmpty()) return 0

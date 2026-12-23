@@ -31,7 +31,7 @@ Tasto learns your words on your phone, goes incognito automatically in private b
   - On the 12-key layout, ABC goes straight back to German + English; hold it for the list.
   - Each language is also in Android's own keyboard switcher (🌐 next to the navigation bar), once turned on via Languages → "Show languages in Android's 🌐 list".
   - All languages are on from the start; turn off the ones you don't need in Languages.
-- **Suggestions and autocorrect.** Three suggestions above the keys, the best one in the middle. Autocorrect fixes typos, missing umlauts (uber → über), apostrophes (dont → don't) and noun capitals (haus → Haus). Press backspace right after a correction to undo it.
+- **Suggestions and autocorrect.** Three suggestions above the keys, the best one in the middle. Autocorrect fixes typos, missing umlauts (uber → über), apostrophes (dont → don't) and noun capitals (haus → Haus), and leaves abbreviations (bzw., usw., evtl., thx) and web or mail addresses alone. Press backspace right after a correction to undo it, also when it happened at a full stop, comma or question mark.
 - **Remembrance.** Tasto learns the words and phrases you use and predicts your next word.
 - **Learned-words manager.** See everything Tasto learned with how often you used it. Filter by Often / Sometimes / Rarely or new words only, search, sort, delete single words or all of them, or add words by hand.
 - **Moving to a new phone.** Privacy → Export backup saves one password-protected file with your learned words and phrases, Japanese choices, settings and pinned clips. Copy it to the new phone (USB, SD card, Nextcloud…) and use Import backup there. Words you already have keep the higher count.
@@ -82,7 +82,7 @@ Releases are signed with this certificate (SHA-256), so you can check the APK, f
 Requires JDK 17+ and the Android SDK (platform 36).
 
 ```sh
-./gradlew testDebugUnitTest   # 239 tests: engine, typing, touch, navigation, languages, Japanese, storage, backup, screens
+./gradlew testDebugUnitTest   # 299 tests: engine, typing (incl. randomized), touch, navigation, languages, Japanese, storage, backup, screens
 ./gradlew assembleRelease
 ```
 

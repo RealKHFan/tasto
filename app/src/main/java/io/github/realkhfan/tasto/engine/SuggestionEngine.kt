@@ -156,11 +156,15 @@ class SuggestionEngine(
         }
 
         val typedLearned = learned.get(typed.lowercase())
-        val typedValid = cands.values.any { it.kind == Kind.TYPED && (it.baseF > 0 || it.userCount >= 2) } ||
+        // "bzw", "usw", "evtl", "thx" aren't in the word lists but must never become "BMW", "USA", "evil", "the".
+        val abbreviation = dicts.any { ABBREVIATIONS[it.language]?.contains(folded) == true }
+        val typedValid = abbreviation || cands.values.any { it.kind == Kind.TYPED && (it.baseF > 0 || it.userCount >= 2) } ||
             (typedLearned != null && typedLearned.count >= 2 && Folding.fold(typedLearned.word) == folded)
 
         var auto: Cand? = null
-        if (typedValid) {
+        if (abbreviation) {
+            // Leave it exactly as typed.
+        } else if (typedValid) {
             // "welt" is a rare word but "Welt" a common one; "uber" vs "über": switch to the
             // clearly dominant spelling of the same letters.
             val typedScore = cands.values.filter { it.kind == Kind.TYPED }.maxOfOrNull { it.score } ?: 0f
@@ -259,6 +263,25 @@ class SuggestionEngine(
             "de" to listOf("Ich", "Das", "Ja", "Hallo", "Wir", "Danke", "Und", "Es", "Okay", "Die"),
             "en" to listOf("I", "The", "Thanks", "Hi", "Yes", "It", "We", "Okay", "Hey", "That"),
             "ru" to listOf("Я", "Привет", "Это", "Да", "Спасибо", "Мы", "Как", "Ну", "Не", "А"),
+        )
+
+        /**
+         * Common abbreviations that aren't in the word lists (folded: lowercase, no accents), left
+         * as typed instead of being "corrected" into a similar word.
+         */
+        private val ABBREVIATIONS = mapOf(
+            "de" to setOf(
+                "bzw", "usw", "usf", "evtl", "eventl", "vllt", "ggf", "ggfs", "inkl", "exkl", "zzgl", "vgl", "allg", "bspw", "bsp",
+                "mfg", "lg", "vg", "sg", "glg", "zb", "dh", "ua", "uvm", "ggu", "bzgl", "insb", "insbes", "eigtl", "ehem", "urspr",
+                "sog", "abb", "anm", "gem", "geb", "gest", "mind", "max", "min", "nr", "tel", "str", "jh", "jhd", "mio", "mrd",
+                "tsd", "std", "sek", "kw", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez",
+            ),
+            "en" to setOf(
+                "etc", "approx", "dept", "govt", "misc", "avg", "est", "vs", "eg", "ie", "mr", "mrs", "ms", "jr", "sr", "inc",
+                "ltd", "corp", "thx", "pls", "plz", "btw", "idk", "imo", "imho", "lol", "omg", "np", "tbh", "fyi", "asap", "aka",
+                "irl", "nvm", "ppl", "smh", "tho", "ty", "brb", "gtg", "ikr", "lmao", "rofl", "ttyl", "wtf",
+                "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+            ),
         )
 
         /** A fix may add apostrophes and accents but never drop ones the user typed. */

@@ -47,13 +47,29 @@ class LearnedStore private constructor(context: Context) {
             main.post {
                 // Merge into the existing caches: engines already hold references to them,
                 // and words learned while loading must not be lost.
+                val learnedWhileLoading = ArrayList<Pair<String, LearnedWord>>()
+                val pairsWhileLoading = ArrayList<LearnedPair>()
                 for ((lang, src) in loadedCaches) {
                     val target = cache(lang)
                     for (w in src.all()) {
                         val cur = target.get(w.key)
-                        target.put(if (cur == null) w else cur.copy(count = cur.count + w.count, firstUsed = w.firstUsed))
+                        if (cur == null) {
+                            target.put(w)
+                        } else {
+                            val m = cur.copy(count = cur.count + w.count, firstUsed = w.firstUsed)
+                            target.put(m)
+                            learnedWhileLoading.add(lang to m)
+                        }
                     }
-                    src.forEachBigram { prev, next, count -> target.putBigram(prev, next, count + target.nexts(prev)[next].let { it ?: 0 }) }
+                    src.forEachBigram { prev, next, count ->
+                        val cur = target.nexts(prev)[next]
+                        target.putBigram(prev, next, count + (cur ?: 0))
+                        if (cur != null) pairsWhileLoading.add(LearnedPair(lang, prev, next, count + cur))
+                    }
+                }
+                // Their rows on disk were overwritten with only the new uses: write the sums.
+                if (learnedWhileLoading.isNotEmpty() || pairsWhileLoading.isNotEmpty()) {
+                    io.execute { writeRows(learnedWhileLoading, pairsWhileLoading) }
                 }
                 loaded = true
                 notifyChanged()
@@ -132,7 +148,6 @@ class LearnedStore private constructor(context: Context) {
      * importing the same file twice changes nothing.
      */
     fun importLearned(words: List<Pair<String, LearnedWord>>, pairs: List<LearnedPair>) {
-        val now = System.currentTimeMillis()
         val mergedWords = words.map { (lang, w) ->
             val cur = cache(lang).get(w.key)
             val m = if (cur == null) w else cur.copy(
@@ -149,27 +164,31 @@ class LearnedStore private constructor(context: Context) {
             cache(p.lang).putBigram(m.prev, m.next, m.count)
             m
         }
-        io.execute {
-            val d = db.writableDatabase
-            d.beginTransaction()
-            try {
-                for ((lang, w) in mergedWords) {
-                    d.insertWithOnConflict("words", null, ContentValues().apply {
-                        put("lang", lang); put("key", w.key); put("word", w.word); put("count", w.count)
-                        put("first_used", w.firstUsed); put("last_used", w.lastUsed); put("in_dict", if (w.inDictionary) 1 else 0)
-                    }, SQLiteDatabase.CONFLICT_REPLACE)
-                }
-                for (p in mergedPairs) {
-                    d.insertWithOnConflict("bigrams", null, ContentValues().apply {
-                        put("lang", p.lang); put("prev", p.prev); put("next", p.next); put("count", p.count); put("last_used", now)
-                    }, SQLiteDatabase.CONFLICT_REPLACE)
-                }
-                d.setTransactionSuccessful()
-            } finally {
-                d.endTransaction()
-            }
-        }
+        io.execute { writeRows(mergedWords, mergedPairs) }
         notifyChanged()
+    }
+
+    /** On the io thread: saves these words and phrases as they are now, in one transaction. */
+    private fun writeRows(words: List<Pair<String, LearnedWord>>, pairs: List<LearnedPair>) {
+        val now = System.currentTimeMillis()
+        val d = db.writableDatabase
+        d.beginTransaction()
+        try {
+            for ((lang, w) in words) {
+                d.insertWithOnConflict("words", null, ContentValues().apply {
+                    put("lang", lang); put("key", w.key); put("word", w.word); put("count", w.count)
+                    put("first_used", w.firstUsed); put("last_used", w.lastUsed); put("in_dict", if (w.inDictionary) 1 else 0)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            for (p in pairs) {
+                d.insertWithOnConflict("bigrams", null, ContentValues().apply {
+                    put("lang", p.lang); put("prev", p.prev); put("next", p.next); put("count", p.count); put("last_used", now)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
     }
 
     /** All learned words with their language profile, for the manager screen. */
